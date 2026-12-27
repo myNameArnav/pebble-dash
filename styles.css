@@ -50,6 +50,47 @@ body {
   overflow-x: hidden;
 }
 
+.site-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem 1.5rem;
+  padding: 0.85rem 1rem;
+  background: var(--yellow);
+  color: var(--bg);
+  font-size: 0.95rem;
+}
+
+.site-notice p {
+  max-width: 44rem;
+}
+
+@media (max-width: 960px) {
+  .site-notice {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.site-notice a {
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.site-notice a:hover {
+  background: var(--border);
+}
+
+.site-notice a:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: 2px;
+}
+
 header {
   text-align: center;
   padding: 3rem 1rem 1.5rem;
