@@ -219,24 +219,46 @@ function inferContinent(country) {
   return map[country] || 'Unknown';
 }
 
-function inferColor(entry, text) {
-  const source = `${entry.color && entry.color !== 'Unknown' ? entry.color + ' ' : ''}${text}`;
+function inferColor(entry, lines, text) {
   const patterns = [
     [/black\s*[\/-]?\s*(?:grey|gray)|(?:grey|gray)\s*[\/-]?\s*black|black\s*[\/-]?\s*black|\bblack\b(?!\s*(?:\/|-)?\s*(?:red|blue))/i, 'Black/Grey'],
     [/silver\s*[\/-]?\s*(?:grey|gray)|(?:grey|gray)\s*[\/-]?\s*silver|gray\s+silver|\bwhite\b|\bsilver\b(?!\s*(?:\/|-)?\s*blue)/i, 'Silver/Grey'],
     [/black\s*[\/-]?\s*red|red\s*[\/-]?\s*black/i, 'Black/Red'],
     [/silver\s*[\/-]?\s*blue|blue\s*[\/-]?\s*silver/i, 'Silver/Blue']
   ];
-  for (const [pattern, value] of patterns) {
-    if (pattern.test(source)) return value;
+  const explicitColor = lines
+    .map(line => getFieldValue(line, 'color|colour'))
+    .find(value => value != null);
+  const sources = [
+    entry.color && entry.color !== 'Unknown' ? entry.color : null,
+    explicitColor,
+    text
+  ].filter(Boolean);
+  for (const source of sources) {
+    for (const [pattern, value] of patterns) {
+      if (pattern.test(source)) return value;
+    }
   }
   return entry.color || 'Unknown';
 }
 
+function normalizeBatchLabel(value) {
+  const raw = String(value || '').trim();
+  const match = raw.match(/^batch\s*(\d+)$/i) || raw.match(/^(\d+)$/);
+  if (!match) return null;
+  const n = parseInt(match[1], 10);
+  return Number.isFinite(n) && n > 0 ? `Batch ${n}` : null;
+}
+
 function inferBatch(entry, text) {
-  if (entry.batch && entry.batch !== 'Unknown') return entry.batch;
-  const match = text.match(/\bbatch\s*[:#-]?\s*([1-5])\b/i);
-  return match ? `Batch ${match[1]}` : (entry.batch || 'Unknown');
+  const fromEntry = normalizeBatchLabel(entry.batch);
+  if (fromEntry) return fromEntry;
+  const match = text.match(/\bbatch\s*[:#-]?\s*(\d+)\b/i);
+  if (match) {
+    const fromText = normalizeBatchLabel(match[1]);
+    if (fromText) return fromText;
+  }
+  return entry.batch || 'Unknown';
 }
 
 function parseMoneyAmount(value) {
@@ -294,10 +316,6 @@ function extractTax(entry, lines, text) {
   }
 
   return { taxAmount: null, taxCurrency: null, taxDisplay: null };
-}
-
-function dateKeyFromDate(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function utcKeyFromDate(date) {
@@ -381,8 +399,9 @@ function buildUTCDateTimeDisplay(dateKey, fullText) {
 
 function parseDateString(value, options = {}) {
   if (!value) return null;
-  const { fallbackYear = null, preferDayFirst = false, created = null, allowAfterCreated = false } = options;
-  const today = dateKeyFromDate(new Date());
+  const { fallbackYear = null, preferDayFirst = false, created = null, allowAfterCreated = false, observedAt = new Date() } = options;
+  // Allow for authors up to 14 hours ahead of UTC.
+  const latest = new Date(observedAt.getTime() + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const createdDate = created ? created.slice(0, 10) : null;
   const cleaned = String(value)
     .replace(/(\d+)(st|nd|rd|th)/gi, '$1')
@@ -393,7 +412,7 @@ function parseDateString(value, options = {}) {
     if (year < 2025 || year > 2027) return null;
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    if (dateKey > today) return null;
+    if (dateKey > latest) return null;
     if (!allowAfterCreated && createdDate && dateKey > createdDate) return null;
     return dateKey;
   };
@@ -616,7 +635,9 @@ function inferStatus(entry, lines, text, confirmDate, shippingDate, arrivalDate)
   return entry.status || 'Unknown';
 }
 
-function normalizeEntry(entry) {
+// `observedAt` is when the comment text was read; later dates are impossible and
+// mean a day/month mix-up.
+function normalizeEntry(entry, { observedAt = new Date() } = {}) {
   const lines = cleanLines(entry.body);
   const text = cleanBodyText(entry.body);
   const createdYear = entry.created ? new Date(entry.created).getUTCFullYear() : null;
@@ -631,7 +652,7 @@ function normalizeEntry(entry) {
     /\bgmt\s*[+-]\s*\d{1,2}\b/i.test(text)
   ));
 
-  const dateOptions = { fallbackYear, preferDayFirst: preferDayFirstDates, created: entry.created };
+  const dateOptions = { fallbackYear, preferDayFirst: preferDayFirstDates, created: entry.created, observedAt };
 
   const orderDate = entry.orderDate || extractDateFromLines(lines, [
     /\border(?:ed| date| time| date\/time)?\b/i,
@@ -670,7 +691,7 @@ function normalizeEntry(entry) {
   return {
     ...entry,
     device: inferDevice(entry, text),
-    color: inferColor(entry, text),
+    color: inferColor(entry, lines, text),
     country,
     continent: inferContinent(country),
     batch: inferBatch(entry, text),

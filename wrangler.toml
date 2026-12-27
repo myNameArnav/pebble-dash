@@ -3,8 +3,25 @@ main = "worker.js"
 compatibility_date = "2026-05-23"
 
 [triggers]
-crons = [ "*/15 * * * *" ]
+# Refresh is off. An empty list removes the schedule on deploy; to turn it back
+# on, use e.g. "17 */6 * * *".
+crons = []
 
 [[kv_namespaces]]
 binding = "REPORTS_CACHE"
 id = "581acc5c08d54387b925e696ccdba514"
+
+[observability]
+enabled = false
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+persist = true
+head_sampling_rate = 1

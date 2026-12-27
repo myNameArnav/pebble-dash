@@ -2,7 +2,8 @@
   "type": "module",
   "scripts": {
     "build:pages": "sh scripts/build-pages.sh",
-    "test": "node test_parser.js"
+    "test": "node test_parser.js && node --test test_archive.js",
+    "update:snapshot": "node scripts/update-snapshot.js"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

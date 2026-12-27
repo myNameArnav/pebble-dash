@@ -1,27 +1,10 @@
 import { normalizeEntry, isLikelyReport } from './parser.js';
 import { parseRedditThread } from './reddit.js';
 
+// Fixed so the results do not change as time passes.
+const OBSERVED_AT = new Date('2026-06-20T00:00:00Z');
+
 const testCases = [
-  {
-    body: `Model: Pebble Time 2  \nOrdered: 3/18/2025  \nBatch: 1  \nDestination: USA  \nColor: Silver/Blue  \nConfirmation Email: 5/27/2026  \nShipped: 5/28/2026  \nArrived: 6/8/26`,
-    created: '2026-06-08T12:00:00Z',
-    expected: { device: 'Pebble Time 2', color: 'Silver/Blue', country: 'US', batch: 'Batch 1', orderDate: '2025-03-18', confirmDate: '2026-05-27', shippingDate: '2026-05-28', arrivalDate: '2026-06-08', status: 'Delivered', isLikelyReport: true }
-  },
-  {
-    body: `\\- Model: Pebble Time 2\n\n\\- Ordered: 2025-03-18 10:29 UTC\n\n\\- Batch: 1\n\n\\- Destination: Denmark\n\n\\- Color: Black/Grey\n\n\\- Confirmation Email: 2026-05-13 00:14 UTC\n\n\\- Shipped: 2026-05-19 14:26 UTC\n\n\\- Arrived: 2026-06-01 10:00 UTC`,
-    created: '2026-06-01T12:00:00Z',
-    expected: { color: 'Black/Grey', country: 'Denmark', orderDate: '2025-03-18', orderDateTime: '2025-03-18 10:29 UTC', confirmDate: '2026-05-13', confirmDateTime: '2026-05-13 00:14 UTC', shippingDate: '2026-05-19', shippingDateTime: '2026-05-19 14:26 UTC', arrivalDate: '2026-06-01', arrivalDateTime: '2026-06-01 10:00 UTC', status: 'Delivered' }
-  },
-  {
-    body: `Model: Pebble Time 2\n\nOrdered: 03/19/2025\n\nBatch: 1\n\nDestination: Bulgaria\n\nColor: Black/Grey\n\nConfirmation Email: 5/13/2026\n\nShipped: 05/19/2026\n\nArrived: 06/03/2026\n\nTax: $58.68\n\nImport Fees: $11.86\n\nShipping: $25.00`,
-    created: '2026-06-03T12:00:00Z',
-    expected: { color: 'Black/Grey', country: 'Bulgaria', orderDate: '2025-03-19', confirmDate: '2026-05-13', shippingDate: '2026-05-19', arrivalDate: '2026-06-03', tax: '$58.68', status: 'Delivered' }
-  },
-  {
-    body: `Model: Pebble Time 2\n\nOrdered: 2025-03-18\n\nBatch: 1\n\nDestination: Canada\n\nColor: Silver/Grey\n\nConfirmation email: 2026-05-27\n\nShipped: 2026-05-29\n\nArrived: 2026-06-06\n\nTax: $45.73`,
-    created: '2026-06-06T12:00:00Z',
-    expected: { color: 'Silver/Grey', country: 'Canada', orderDate: '2025-03-18', confirmDate: '2026-05-27', shippingDate: '2026-05-29', arrivalDate: '2026-06-06', tax: '$45.73', status: 'Delivered' }
-  },
   {
   "body": "Model: Pebble Time 2\nOrdered: 3/18/2025\nBatch: 1\nDestination: Germany\nColor: Black/Grey\nConfirmation Email: 4/24/2026\nShipped: 5/12/2026\nArrived: 5/22/2026",
   "created": "2026-05-28T12:00:00Z",
@@ -90,6 +73,31 @@ const testCases = [
     expected: { device: 'Pebble Time 2', color: 'Black/Grey', country: 'US', batch: 'Batch 1', status: 'Delivered', isLikelyReport: true }
   },
   {
+    body: `Model: Pebble Time 2  \nOrdered: 3/18/2025  \nBatch: 1  \nDestination: USA  \nColor: Silver/Blue  \nConfirmation Email: 5/27/2026  \nShipped: 5/28/2026  \nArrived: 6/8/26`,
+    created: '2026-06-08T12:00:00Z',
+    expected: { device: 'Pebble Time 2', color: 'Silver/Blue', country: 'US', batch: 'Batch 1', orderDate: '2025-03-18', confirmDate: '2026-05-27', shippingDate: '2026-05-28', arrivalDate: '2026-06-08', status: 'Delivered', isLikelyReport: true }
+  },
+  {
+    body: `\\- Model: Pebble Time 2\n\n\\- Ordered: 2025-03-18 10:29 UTC\n\n\\- Batch: 1\n\n\\- Destination: Denmark\n\n\\- Color: Black/Grey\n\n\\- Confirmation Email: 2026-05-13 00:14 UTC\n\n\\- Shipped: 2026-05-19 14:26 UTC\n\n\\- Arrived: 2026-06-01 10:00 UTC`,
+    created: '2026-06-01T12:00:00Z',
+    expected: { color: 'Black/Grey', country: 'Denmark', orderDate: '2025-03-18', orderDateTime: '2025-03-18 10:29 UTC', confirmDate: '2026-05-13', confirmDateTime: '2026-05-13 00:14 UTC', shippingDate: '2026-05-19', shippingDateTime: '2026-05-19 14:26 UTC', arrivalDate: '2026-06-01', arrivalDateTime: '2026-06-01 10:00 UTC', status: 'Delivered' }
+  },
+  {
+    body: `Model: Pebble Time 2\n\nOrdered: 03/19/2025\n\nBatch: 1\n\nDestination: Bulgaria\n\nColor: Black/Grey\n\nConfirmation Email: 5/13/2026\n\nShipped: 05/19/2026\n\nArrived: 06/03/2026\n\nTax: $58.68\n\nImport Fees: $11.86\n\nShipping: $25.00`,
+    created: '2026-06-03T12:00:00Z',
+    expected: { color: 'Black/Grey', country: 'Bulgaria', orderDate: '2025-03-19', confirmDate: '2026-05-13', shippingDate: '2026-05-19', arrivalDate: '2026-06-03', tax: '$58.68', status: 'Delivered' }
+  },
+  {
+    body: `Model: Pebble Time 2\n\nOrdered: 2025-03-18 17:02:33 UTC\n\nBatch: 1\n\nDestination: France\n\nColor: Black/Red\n\nConfirmation Email: 2026-05-12 14:37 UTC\n\nShipped: 2026-05-19 13:36 UTC\n\nArrived: 2026-05-29 20:45 UTC\n\nTax: $60.52\n\nNote: Silver/Grey unit also received in the same package (ordered at the same time as the Black/Red)`,
+    created: '2026-05-29T22:00:00Z',
+    expected: { color: 'Black/Red', country: 'France', orderDate: '2025-03-18', orderDateTime: '2025-03-18 17:02 UTC', confirmDate: '2026-05-12', confirmDateTime: '2026-05-12 14:37 UTC', shippingDate: '2026-05-19', shippingDateTime: '2026-05-19 13:36 UTC', arrivalDate: '2026-05-29', arrivalDateTime: '2026-05-29 20:45 UTC', tax: '$60.52', status: 'Delivered' }
+  },
+  {
+    body: `Model: Pebble Time 2\n\nOrdered: 2025-03-18\n\nBatch: 1\n\nDestination: Canada\n\nColor: Silver/Grey\n\nConfirmation email: 2026-05-27\n\nShipped: 2026-05-29\n\nArrived: 2026-06-06\n\nTax: $45.73`,
+    created: '2026-06-06T12:00:00Z',
+    expected: { color: 'Silver/Grey', country: 'Canada', orderDate: '2025-03-18', confirmDate: '2026-05-27', shippingDate: '2026-05-29', arrivalDate: '2026-06-06', tax: '$45.73', status: 'Delivered' }
+  },
+  {
     body: `Model: Pebble Time 2\nOrdered: 2025-03-18\nBatch: 1\nDestination: US\nColor: Black/Grey\nShipped: yes\nDelivered: not yet`,
     created: '2026-05-26T12:00:00Z',
     expected: { device: 'Pebble Time 2', color: 'Black/Grey', country: 'US', batch: 'Batch 1', status: 'Shipped', isLikelyReport: true }
@@ -130,7 +138,7 @@ Confirmation email: 13/05/2026
 Shipped: SHIPPING EMAIL JUST ARRIVED - 22/05/26!!  
 Arrived: No, but "2 day shipping"`,
     created: '2026-05-28T12:00:00Z',
-    expected: { device: 'Pebble Time 2', country: 'UK', batch: 'Batch 2', orderDate: '2025-04-29', confirmDate: '2026-05-13', shippingDate: '2026-05-22', status: 'Shipped', isLikelyReport: true }
+    expected: { device: 'Pebble Time 2', country: 'UK', batch: 'Batch 2', orderDate: '2025-04-29', confirmDate: '2026-05-13', shippingDate: '2026-05-22', arrivalDate: null, status: 'Shipped', isLikelyReport: true }
   },
   {
     body: `•	⁠Model: Pebble Time 2
@@ -151,6 +159,30 @@ Arrived: No, but "2 day shipping"`,
     expected: { device: 'Pebble Time 2', color: 'Silver/Grey', country: 'US', batch: 'Batch 4', orderDate: '2026-01-12', orderDateTime: '2026-01-12 23:56 UTC', status: 'Waiting', isLikelyReport: true }
   },
   {
+    body: `Model: Pebble Time 2
+Ordered: 2026-06-15
+Batch: 6
+Destination: US
+Color: Black/Grey
+Confirmation Email: not yet
+Shipped: not yet
+Arrived: not yet`,
+    created: '2026-06-16T12:00:00Z',
+    expected: { device: 'Pebble Time 2', color: 'Black/Grey', country: 'US', batch: 'Batch 6', orderDate: '2026-06-15', status: 'Waiting', isLikelyReport: true }
+  },
+  {
+    body: `Model: Pebble Time 2
+Ordered: 2026-03-18
+Batch: 001
+Destination: US
+Color: Silver/Grey
+Confirmation Email: not yet
+Shipped: not yet
+Arrived: not yet`,
+    created: '2026-03-19T12:00:00Z',
+    expected: { device: 'Pebble Time 2', color: 'Silver/Grey', country: 'US', batch: 'Batch 1', orderDate: '2026-03-18', status: 'Waiting', isLikelyReport: true }
+  },
+  {
     body: `\\- Model: Pebble Round 2  
 \\- Ordered: 2026-01-31 12:00 UTC  
 \\- Batch: 1  
@@ -169,7 +201,7 @@ let failed = 0;
 
 for (const testCase of testCases) {
   console.log('Input:', JSON.stringify(testCase.body));
-  const result = normalizeEntry(testCase);
+  const result = normalizeEntry(testCase, { observedAt: OBSERVED_AT });
   const report = {
     device: result.device,
     color: result.color,

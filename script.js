@@ -8,6 +8,7 @@ let post = DATA.post;
 let dataSource = 'loading';
 let loadingMessage = '';
 let dataGeneratedAt = null;
+let dataThrough = null;
 
 // ── Color Palette ──────────────────────────────────────────────────────────
 const colors = {
@@ -17,6 +18,26 @@ const colors = {
   device: { 'Pebble Duo 2': '#FFA94D', 'Pebble Time 2': '#4ECDC4', 'Pebble Round': '#74C0FC', 'Pebble Index': '#B197FC', 'Unknown': '#8888aa' },
   colorVar: { 'Black/Grey': '#555', 'Silver/Grey': '#c0c0c0', 'Black/Red': '#FF6B6B', 'Silver/Blue': '#4DABF7', 'Unknown': '#666' }
 };
+
+function batchNumber(batch) {
+  const match = String(batch || '').match(/^Batch\s+(\d+)$/i);
+  return match ? Number(match[1]) : null;
+}
+
+function compareBatches(a, b) {
+  const an = batchNumber(a);
+  const bn = batchNumber(b);
+  if (an == null && bn == null) return String(a).localeCompare(String(b));
+  if (an == null) return 1;
+  if (bn == null) return -1;
+  return an - bn;
+}
+
+function discoverBatches(data) {
+  return [...new Set(data.map(entry => entry.batch))]
+    .filter(batch => batch && batch !== 'Unknown')
+    .sort(compareBatches);
+}
 
 // ── Chart.js Defaults ──────────────────────────────────────────────────────
 Chart.defaults.color = '#8888aa';
@@ -124,7 +145,8 @@ function renderPostInfo() {
   if (post && post.created) parts.push(`posted ${new Date(post.created).toLocaleDateString()}`);
   parts.push(`${entries.length} reports ingested`);
   if (dataSource === 'live') {
-    parts.push(dataGeneratedAt ? `last refreshed at ${new Date(dataGeneratedAt).toLocaleString()}` : 'live data loaded');
+    const through = dataThrough || dataGeneratedAt;
+    if (through) parts.push(`data through ${new Date(through).toLocaleDateString(undefined, { dateStyle: 'medium' })}`);
   } else {
     parts.push(dataSource === 'loading' ? (loadingMessage || 'fetching parsed data...') : 'offline');
   }
@@ -195,8 +217,8 @@ function dayStartMs(value) {
 }
 
 function referenceTime() {
-  const generated = dataGeneratedAt ? Date.parse(dataGeneratedAt) : NaN;
-  return Number.isFinite(generated) ? generated : Date.now();
+  const through = Date.parse(dataThrough || dataGeneratedAt || '');
+  return Number.isFinite(through) ? through : Date.now();
 }
 
 function countSince(data, field, sinceMs) {
@@ -208,7 +230,7 @@ function countSince(data, field, sinceMs) {
 
 function renderBatchProgress(data) {
   const container = document.getElementById('batch-progress');
-  const batches = ['Batch 1', 'Batch 2', 'Batch 3', 'Batch 4', 'Batch 5']
+  const batches = discoverBatches(data)
     .map(batch => {
       const rows = data.filter(entry => entry.batch === batch);
       const counts = statusCounts(rows);
@@ -412,7 +434,7 @@ function chartTimeline(data) {
   const deliveriesByDay = {};
   data.forEach(e => {
     if (e.status !== 'Delivered') return;
-    const d = normalizeChartDate(e.shippingDate || e.created);
+    const d = normalizeChartDate(e.arrivalDate || e.created);
     if (!d) return;
     deliveriesByDay[d] = (deliveriesByDay[d] || 0) + 1;
   });
@@ -508,10 +530,7 @@ function chartCycleTime(data) {
     },
     {
       label: 'Ship → Deliver',
-      values: data
-        .filter(entry => entry.status === 'Delivered')
-        .map(entry => daysBetween(entry.shippingDate, entry.created))
-        .filter(Number.isFinite),
+      values: data.map(entry => daysBetween(entry.shippingDate, entry.arrivalDate)).filter(Number.isFinite),
       color: '#4ECDC4'
     }
   ].map(step => ({ ...step, avg: average(step.values) || 0 }));
@@ -565,9 +584,12 @@ function renderCharts(data) {
 }
 
 // ── Filter chips ───────────────────────────────────────────────────────────
+function escapeChipValue(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function buildChips(containerId, key, label, values) {
   const container = document.getElementById(containerId);
-  container.innerHTML = `<span class="filter-label">${label}</span>`;
   const subset = entries.filter(e => {
     for (const [k, v] of Object.entries(state.filters)) {
       if (k === key || v === 'All') continue;
@@ -588,14 +610,32 @@ function buildChips(containerId, key, label, values) {
       .sort((a, b) => b[1] - a[1])
       .map(([v]) => v);
   }
-  const html = ['<button class="chip active" data-value="All">All</button>']
-    .concat(values.map(v =>
-      `<button class="chip" data-value="${v}">${v}<span class="count">${counts[v] || 0}</span></button>`
-    )).join('');
-  container.insertAdjacentHTML('beforeend', html);
+  const chipValues = ['All', ...values];
+  const existingChips = [...container.querySelectorAll('.chip')];
+  const existingValues = existingChips.map(chip => chip.dataset.value);
+  const structureChanged = !container.querySelector('.filter-label') ||
+    chipValues.length !== existingValues.length ||
+    chipValues.some((value, index) => value !== existingValues[index]);
+
+  if (structureChanged) {
+    container.innerHTML = `<span class="filter-label">${label}</span>`;
+    container.insertAdjacentHTML('beforeend', chipValues.map(value => {
+      if (value === 'All') return '<button type="button" class="chip" data-value="All">All</button>';
+      return `<button type="button" class="chip" data-value="${escapeChipValue(value)}">${escapeChipValue(value)}<span class="count">${counts[value] || 0}</span></button>`;
+    }).join(''));
+  } else {
+    existingChips.forEach(chip => {
+      const value = chip.dataset.value;
+      chip.classList.toggle('active', value === state.filters[key]);
+      const countEl = chip.querySelector('.count');
+      if (countEl) countEl.textContent = counts[value] || 0;
+    });
+  }
+
   container.querySelectorAll('.chip').forEach(chip => {
     chip.classList.toggle('active', chip.dataset.value === state.filters[key]);
   });
+
   if (container.dataset.bound === 'true') return;
   container.addEventListener('click', ev => {
     const btn = ev.target.closest('.chip');
@@ -604,6 +644,9 @@ function buildChips(containerId, key, label, values) {
     btn.classList.add('active');
     state.filters[key] = btn.dataset.value;
     state.page = 1;
+    if (compactViewport.matches) {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
     renderAll();
   });
   container.dataset.bound = 'true';
@@ -611,7 +654,7 @@ function buildChips(containerId, key, label, values) {
 
 function renderFilterChips() {
   buildChips('filter-status', 'status', 'Status', ['Delivered', 'Shipped', 'Confirmed', 'Waiting', 'Unknown']);
-  buildChips('filter-batch', 'batch', 'Batch', ['Batch 1', 'Batch 2', 'Batch 3', 'Batch 4', 'Batch 5']);
+  buildChips('filter-batch', 'batch', 'Batch', discoverBatches(entries));
   buildChips('filter-color', 'color', 'Color', ['Black/Grey', 'Silver/Grey', 'Black/Red', 'Silver/Blue']);
   buildChips('filter-device', 'device', 'Device', ['Pebble Duo 2', 'Pebble Time 2', 'Pebble Round', 'Pebble Index']);
   buildChips('filter-continent', 'continent', 'Continent', ['Africa', 'Asia', 'Europe', 'North America', 'Oceania', 'South America']);
@@ -642,8 +685,17 @@ filterToggle?.addEventListener('click', () => {
 });
 
 // ── Search (debounced) ────────────────────────────────────────────────────
+const searchInput = document.getElementById('search-input');
+const searchClear = document.getElementById('search-clear');
+
+function syncSearchClear() {
+  const hasValue = Boolean(searchInput?.value.trim());
+  searchClear?.toggleAttribute('hidden', !hasValue);
+}
+
 let searchTimer;
-document.getElementById('search-input').addEventListener('input', ev => {
+searchInput?.addEventListener('input', ev => {
+  syncSearchClear();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     state.search = ev.target.value;
@@ -653,12 +705,26 @@ document.getElementById('search-input').addEventListener('input', ev => {
   }, 160);
 });
 
+searchClear?.addEventListener('click', () => {
+  if (!searchInput) return;
+  searchInput.value = '';
+  state.search = '';
+  state.page = 1;
+  syncSearchClear();
+  searchInput.focus();
+  updateFilterSummary();
+  renderAll();
+});
+
+syncSearchClear();
+
 // ── Reset ──────────────────────────────────────────────────────────────────
 document.getElementById('filter-reset').addEventListener('click', () => {
   state.filters = { status: 'All', batch: 'All', device: 'All', color: 'All', continent: 'All' };
   state.search = '';
   state.page = 1;
-  document.getElementById('search-input').value = '';
+  if (searchInput) searchInput.value = '';
+  syncSearchClear();
   document.querySelectorAll('.filter-bar .chip').forEach(c => {
     c.classList.toggle('active', c.dataset.value === 'All');
   });
@@ -670,7 +736,11 @@ document.getElementById('filter-reset').addEventListener('click', () => {
 
 // ── Table helpers ──────────────────────────────────────────────────────────
 const badgeClass = s => ({ Delivered: 'badge-delivered', Shipped: 'badge-shipped', Confirmed: 'badge-confirmed', Waiting: 'badge-waiting', Unknown: 'badge-unknown' }[s] || 'badge-unknown');
-const batchClass = b => ({ 'Batch 1': 'badge-batch1', 'Batch 2': 'badge-batch2', 'Batch 3': 'badge-batch3', 'Batch 4': 'badge-batch4', 'Batch 5': 'badge-batch5' }[b] || '');
+const batchClass = b => {
+  const n = batchNumber(b);
+  if (!n) return '';
+  return `badge-batch${((n - 1) % 5) + 1}`;
+};
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -845,6 +915,7 @@ async function init() {
     post = live.post;
     entries = enrichEntries(live.entries);
     dataGeneratedAt = live.generatedAt || null;
+    dataThrough = live.dataThrough || null;
     dataSource = 'live';
     setLoadingStatus('');
     expandedRows.clear();
