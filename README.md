@@ -37,8 +37,7 @@ npx wrangler pages deploy pages-dist --project-name pebble-dash
 Reddit stopped serving threads to logged-out clients in late May 2026. Since then:
 
 - `fallback-reports.json` ships with the Worker. It holds everything collected so far, so the dashboard always has data.
-- Every 6 hours the Worker asks the [PullPush](https://pullpush.io) archive for newer comments and stores the merged result. If that fails, the last good data stays up.
-- If a `REDDIT_COOKIE` secret is set, the Worker tries Reddit directly first.
+- The scheduled refresh is off, because the [PullPush](https://pullpush.io) archive has had no new r/pebble comments since October 2026. To turn it on, set `crons` in `wrangler.toml`. It then adds newer comments from PullPush, or from Reddit if a `REDDIT_COOKIE` secret is set. Two scheduled runs in production stored nothing, for reasons not yet known.
 
 The page shows the date the data runs to. PullPush keeps comments as first posted, so status edits made after May 30, 2026 are missing.
 
