@@ -33,4 +33,4 @@ binding = "REPORTS_CACHE"
 id = "<namespace-id>"
 ```
 
-The Worker has a cron trigger that refreshes the cache every 10 minutes. Without the KV binding, it falls back to `caches.default`, which is still server-side but is not as durable or globally consistent as KV.
+The Worker has a cron trigger that refreshes the cache every hour. Without the KV binding, it falls back to `caches.default`, which is still server-side but is not as durable or globally consistent as KV.

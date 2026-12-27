@@ -2,6 +2,10 @@
   "type": "module",
   "scripts": {
     "build:pages": "sh scripts/build-pages.sh",
+    "generate:fallback": "node scripts/generate-fallback-data.js fallback-reports.json",
+    "kv:purge": "wrangler kv key delete reports:v1 --binding REPORTS_CACHE --remote; wrangler kv key delete reports:v2 --binding REPORTS_CACHE --remote",
+    "kv:seed:fallback": "node -e \"const fs=require('fs'); const payload=JSON.parse(fs.readFileSync('fallback-reports.json','utf8')); fs.writeFileSync('/tmp/pebble-reports-kv-record.json', JSON.stringify({payload,cachedAt:new Date().toISOString()}));\" && wrangler kv key put reports:v2 --path /tmp/pebble-reports-kv-record.json --binding REPORTS_CACHE --remote",
+    "kv:verify": "wrangler kv key get reports:v2 --binding REPORTS_CACHE --remote | node -e \"let s=''; process.stdin.on('data',d=>s+=d); process.stdin.on('end',()=>{const r=JSON.parse(s); console.log({entries:r.payload.entries.length,cachedAt:r.cachedAt,generatedAt:r.payload.generatedAt});});\"",
     "test": "node test_parser.js"
   },
   "devDependencies": {

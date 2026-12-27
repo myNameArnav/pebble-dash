@@ -219,24 +219,46 @@ function inferContinent(country) {
   return map[country] || 'Unknown';
 }
 
-function inferColor(entry, text) {
-  const source = `${entry.color && entry.color !== 'Unknown' ? entry.color + ' ' : ''}${text}`;
+function inferColor(entry, lines, text) {
   const patterns = [
     [/black\s*[\/-]?\s*(?:grey|gray)|(?:grey|gray)\s*[\/-]?\s*black|black\s*[\/-]?\s*black|\bblack\b(?!\s*(?:\/|-)?\s*(?:red|blue))/i, 'Black/Grey'],
     [/silver\s*[\/-]?\s*(?:grey|gray)|(?:grey|gray)\s*[\/-]?\s*silver|gray\s+silver|\bwhite\b|\bsilver\b(?!\s*(?:\/|-)?\s*blue)/i, 'Silver/Grey'],
     [/black\s*[\/-]?\s*red|red\s*[\/-]?\s*black/i, 'Black/Red'],
     [/silver\s*[\/-]?\s*blue|blue\s*[\/-]?\s*silver/i, 'Silver/Blue']
   ];
-  for (const [pattern, value] of patterns) {
-    if (pattern.test(source)) return value;
+  const explicitColor = lines
+    .map(line => getFieldValue(line, 'color|colour'))
+    .find(value => value != null);
+  const sources = [
+    entry.color && entry.color !== 'Unknown' ? entry.color : null,
+    explicitColor,
+    text
+  ].filter(Boolean);
+  for (const source of sources) {
+    for (const [pattern, value] of patterns) {
+      if (pattern.test(source)) return value;
+    }
   }
   return entry.color || 'Unknown';
 }
 
+function normalizeBatchLabel(value) {
+  const raw = String(value || '').trim();
+  const match = raw.match(/^batch\s*(\d+)$/i) || raw.match(/^(\d+)$/);
+  if (!match) return null;
+  const n = parseInt(match[1], 10);
+  return Number.isFinite(n) && n > 0 ? `Batch ${n}` : null;
+}
+
 function inferBatch(entry, text) {
-  if (entry.batch && entry.batch !== 'Unknown') return entry.batch;
-  const match = text.match(/\bbatch\s*[:#-]?\s*([1-5])\b/i);
-  return match ? `Batch ${match[1]}` : (entry.batch || 'Unknown');
+  const fromEntry = normalizeBatchLabel(entry.batch);
+  if (fromEntry) return fromEntry;
+  const match = text.match(/\bbatch\s*[:#-]?\s*(\d+)\b/i);
+  if (match) {
+    const fromText = normalizeBatchLabel(match[1]);
+    if (fromText) return fromText;
+  }
+  return entry.batch || 'Unknown';
 }
 
 function parseMoneyAmount(value) {
@@ -670,7 +692,7 @@ function normalizeEntry(entry) {
   return {
     ...entry,
     device: inferDevice(entry, text),
-    color: inferColor(entry, text),
+    color: inferColor(entry, lines, text),
     country,
     continent: inferContinent(country),
     batch: inferBatch(entry, text),

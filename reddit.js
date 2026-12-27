@@ -14,13 +14,21 @@ function delay(ms) {
 }
 
 function redditHeaders(options = {}) {
-  return {
+  const headers = {
     Accept: 'application/json',
     'Accept-Language': 'en-US,en;q=0.9',
     'Cache-Control': 'no-cache',
     Pragma: 'no-cache',
     'User-Agent': options.userAgent || DEFAULT_USER_AGENT
   };
+  if (options.cookie) {
+    const cookie = String(options.cookie).trim();
+    if (/[^\x20-\x7E]/.test(cookie)) {
+      throw new Error('REDDIT_COOKIE contains non-ASCII characters; copy the full cookie value without truncation');
+    }
+    headers.Cookie = cookie;
+  }
+  return headers;
 }
 
 function redditUrl(origin, path) {
@@ -146,11 +154,11 @@ async function fetchRedditPage(after, fetcher, options) {
   return fetchRedditJson(fetcher, `${THREAD_PATH}.json`, params, options);
 }
 
-async function fetchAllTopLevelCommentPages({ fetcher, onProgress, delayMs, userAgent }) {
+async function fetchAllTopLevelCommentPages({ fetcher, onProgress, delayMs, userAgent, cookie }) {
   let after = null;
   let firstPayload = null;
   const children = [];
-  const redditOptions = { userAgent };
+  const redditOptions = { userAgent, cookie };
 
   do {
     if (after) await delay(delayMs);
@@ -172,10 +180,10 @@ async function fetchAllTopLevelCommentPages({ fetcher, onProgress, delayMs, user
   return firstPayload;
 }
 
-async function expandTopLevelMoreChildren(linkId, initialChildren, { fetcher, onProgress, delayMs, userAgent }) {
+async function expandTopLevelMoreChildren(linkId, initialChildren, { fetcher, onProgress, delayMs, userAgent, cookie }) {
   const out = [];
   const queue = [];
-  const redditOptions = { userAgent };
+  const redditOptions = { userAgent, cookie };
 
   for (const child of initialChildren) {
     if (child.kind === 't1') {
@@ -232,7 +240,8 @@ export async function loadRedditData(options = {}) {
     fetcher,
     onProgress: options.onProgress,
     delayMs,
-    userAgent: options.userAgent
+    userAgent: options.userAgent,
+    cookie: options.cookie
   });
   const postData = payload[0]?.data?.children?.[0]?.data;
   if (postData?.id && payload[1]?.data) {
@@ -243,7 +252,8 @@ export async function loadRedditData(options = {}) {
         fetcher,
         onProgress: options.onProgress,
         delayMs,
-        userAgent: options.userAgent
+        userAgent: options.userAgent,
+        cookie: options.cookie
       }
     );
   }
