@@ -3,7 +3,9 @@ main = "worker.js"
 compatibility_date = "2026-05-23"
 
 [triggers]
-crons = ["17 */6 * * *"]
+# Refresh is off. An empty list removes the schedule on deploy; to turn it back
+# on, use e.g. "17 */6 * * *".
+crons = []
 
 [[kv_namespaces]]
 binding = "REPORTS_CACHE"
