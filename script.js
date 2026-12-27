@@ -8,6 +8,7 @@ let post = DATA.post;
 let dataSource = 'loading';
 let loadingMessage = '';
 let dataGeneratedAt = null;
+let dataThrough = null;
 
 // ── Color Palette ──────────────────────────────────────────────────────────
 const colors = {
@@ -144,7 +145,8 @@ function renderPostInfo() {
   if (post && post.created) parts.push(`posted ${new Date(post.created).toLocaleDateString()}`);
   parts.push(`${entries.length} reports ingested`);
   if (dataSource === 'live') {
-    parts.push(dataGeneratedAt ? `last refreshed at ${new Date(dataGeneratedAt).toLocaleString()}` : 'live data loaded');
+    const through = dataThrough || dataGeneratedAt;
+    if (through) parts.push(`data through ${new Date(through).toLocaleDateString(undefined, { dateStyle: 'medium' })}`);
   } else {
     parts.push(dataSource === 'loading' ? (loadingMessage || 'fetching parsed data...') : 'offline');
   }
@@ -215,8 +217,8 @@ function dayStartMs(value) {
 }
 
 function referenceTime() {
-  const generated = dataGeneratedAt ? Date.parse(dataGeneratedAt) : NaN;
-  return Number.isFinite(generated) ? generated : Date.now();
+  const through = Date.parse(dataThrough || dataGeneratedAt || '');
+  return Number.isFinite(through) ? through : Date.now();
 }
 
 function countSince(data, field, sinceMs) {
@@ -432,7 +434,7 @@ function chartTimeline(data) {
   const deliveriesByDay = {};
   data.forEach(e => {
     if (e.status !== 'Delivered') return;
-    const d = normalizeChartDate(e.shippingDate || e.created);
+    const d = normalizeChartDate(e.arrivalDate || e.created);
     if (!d) return;
     deliveriesByDay[d] = (deliveriesByDay[d] || 0) + 1;
   });
@@ -528,10 +530,7 @@ function chartCycleTime(data) {
     },
     {
       label: 'Ship → Deliver',
-      values: data
-        .filter(entry => entry.status === 'Delivered')
-        .map(entry => daysBetween(entry.shippingDate, entry.created))
-        .filter(Number.isFinite),
+      values: data.map(entry => daysBetween(entry.shippingDate, entry.arrivalDate)).filter(Number.isFinite),
       color: '#4ECDC4'
     }
   ].map(step => ({ ...step, avg: average(step.values) || 0 }));
@@ -916,6 +915,7 @@ async function init() {
     post = live.post;
     entries = enrichEntries(live.entries);
     dataGeneratedAt = live.generatedAt || null;
+    dataThrough = live.dataThrough || null;
     dataSource = 'live';
     setLoadingStatus('');
     expandedRows.clear();

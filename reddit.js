@@ -1,13 +1,14 @@
 import { normalizeEntry, isLikelyReport } from './parser.js';
 
 export const THREAD_URL = 'https://www.reddit.com/r/pebble/comments/1sjk3c7/shipping_mega_thread';
+export const THREAD_ID = 't3_1sjk3c7';
 const THREAD_PATH = '/r/pebble/comments/1sjk3c7/shipping_mega_thread';
 const REDDIT_ORIGINS = ['https://www.reddit.com', 'https://old.reddit.com'];
 const MORECHILDREN_BATCH = 100;
 const REDDIT_PAGE_DELAY_MS = 1000;
 const DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; pebble-shipping-dashboard/1.0; +https://pebble-api.o-0.dev)';
 
-const STATUS_RANK = { Shipped: 3, Confirmed: 2, Waiting: 1, Unknown: 0 };
+const STATUS_RANK = { Delivered: 4, Shipped: 3, Confirmed: 2, Waiting: 1, Unknown: 0 };
 
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -46,10 +47,9 @@ function commentPermalink(comment) {
   return null;
 }
 
-function parseTopLevelComment(node, acc) {
-  if (!node || node.kind !== 't1' || !node.data) return;
-  const c = node.data;
-  if (!c.author || !c.body || c.body === '[deleted]' || c.body === '[removed]') return;
+// Returns a normalized entry, or null when the comment is not an order report.
+export function entryFromComment(c) {
+  if (!c.author || !c.body || c.body === '[deleted]' || c.body === '[removed]') return null;
   const normalized = normalizeEntry({
     author: c.author,
     created: new Date((c.created_utc || 0) * 1000).toISOString(),
@@ -64,10 +64,21 @@ function parseTopLevelComment(node, acc) {
     shippingDate: null,
     permalink: commentPermalink(c),
     body: c.body
-  });
-  if (isLikelyReport(normalized)) {
-    acc.push(normalized);
-  }
+  }, { observedAt: observedAt(c) });
+  return isLikelyReport(normalized) ? normalized : null;
+}
+
+// Dates in a comment cannot be later than when its text was last read. Archives
+// record that moment; a live Reddit comment was read just now.
+function observedAt(c) {
+  const scraped = c._meta?.pullpush_scrape_utc;
+  return scraped ? new Date(scraped * 1000) : new Date();
+}
+
+function parseTopLevelComment(node, acc) {
+  if (!node || node.kind !== 't1' || !node.data) return;
+  const entry = entryFromComment(node.data);
+  if (entry) acc.push(entry);
 }
 
 function compareEntries(a, b) {
@@ -85,7 +96,7 @@ function bestEntry(entries) {
   ), null);
 }
 
-function dedupeByAuthorAndDevice(entries) {
+export function dedupeByAuthorAndDevice(entries) {
   const byAuthor = new Map();
   for (const entry of entries) {
     const key = String(entry.author || '').toLowerCase();

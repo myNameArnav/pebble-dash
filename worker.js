@@ -1,10 +1,8 @@
+import { updateFromArchive } from './archive.js';
 import { loadRedditData, THREAD_URL } from './reddit.js';
-import fallbackReports from './fallback-reports.json';
+import bundledReports from './fallback-reports.json';
 
-const CACHE_KEY = 'reports:v2';
-const CACHE_TTL_SECONDS = 10 * 60;
-const CACHE_STALE_SECONDS = 60 * 60;
-const KV_CACHE_TTL_SECONDS = CACHE_STALE_SECONDS + CACHE_TTL_SECONDS;
+const CACHE_KEY = 'reports:v3';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -15,10 +13,6 @@ const corsHeaders = {
 
 function logInfo(event, details = {}) {
   console.log(event, details);
-}
-
-function logWarn(event, details = {}) {
-  console.warn(event, details);
 }
 
 function logError(event, error, details = {}) {
@@ -40,167 +34,73 @@ function jsonResponse(body, init = {}) {
   });
 }
 
-function fallbackPayload() {
-  return {
-    ...fallbackReports,
-    fallback: true
-  };
-}
-
-function cacheRecord(payload) {
-  return {
-    payload,
-    cachedAt: new Date().toISOString()
-  };
-}
-
-function isFresh(record) {
-  const cachedAt = Date.parse(record?.cachedAt || '');
-  return Number.isFinite(cachedAt) && Date.now() - cachedAt < CACHE_TTL_SECONDS * 1000;
-}
-
-function cacheAgeSeconds(record) {
-  const cachedAt = Date.parse(record?.cachedAt || '');
-  return Number.isFinite(cachedAt) ? Math.round((Date.now() - cachedAt) / 1000) : null;
-}
-
-function cacheBackend(env) {
-  return env.REPORTS_CACHE ? 'kv' : 'default-cache';
-}
-
-function serverCacheKey(requestUrl) {
-  const url = new URL('/api/reports', requestUrl);
-  return new Request(url.toString(), { method: 'GET' });
-}
-
-function internalCacheResponse(record) {
-  return new Response(JSON.stringify(record), {
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, stale-while-revalidate=${CACHE_STALE_SECONDS}`
-    }
-  });
-}
-
-async function buildPayload(env) {
-  const data = await loadRedditData({
-    fetcher: fetch,
-    delayMs: 1000,
-    userAgent: env.REDDIT_USER_AGENT,
-    cookie: env.REDDIT_COOKIE,
-    onProgress: message => logInfo('reddit.fetch.progress', { message })
-  });
-  return {
-    ...data,
-    source: THREAD_URL,
-    generatedAt: new Date().toISOString()
-  };
-}
-
-async function readCachedRecord(request, env) {
-  if (env.REPORTS_CACHE) {
-    return env.REPORTS_CACHE.get(CACHE_KEY, { type: 'json', cacheTtl: 60 });
-  }
-
-  const cached = await caches.default.match(serverCacheKey(request.url));
-  return cached ? cached.json() : null;
-}
-
-async function writeCachedRecord(record, request, env) {
-  if (env.REPORTS_CACHE) {
-    await env.REPORTS_CACHE.put(CACHE_KEY, JSON.stringify(record), {
-      expirationTtl: KV_CACHE_TTL_SECONDS
-    });
-    return;
-  }
-
-  await caches.default.put(serverCacheKey(request.url), internalCacheResponse(record));
-}
-
-async function refreshReports(env, request = new Request('https://pebble-cache.local/api/reports'), reason = 'manual') {
-  const started = Date.now();
-  logInfo('reports.refresh.start', {
-    reason,
-    cacheBackend: cacheBackend(env)
-  });
-
+// The newest data we hold: the last successful refresh, or the snapshot shipped
+// with this deploy if that is more recent or nothing has been stored yet.
+async function currentReports(env) {
+  let stored = null;
   try {
-    const payload = await buildPayload(env);
-    const record = cacheRecord(payload);
-    await writeCachedRecord(record, request, env);
-    logInfo('reports.refresh.success', {
-      reason,
-      cacheBackend: cacheBackend(env),
-      durationMs: Date.now() - started,
-      entries: Array.isArray(payload.entries) ? payload.entries.length : null,
-      comments: payload.post?.numComments ?? null
-    });
-    return record;
+    stored = await env.REPORTS_CACHE.get(CACHE_KEY, { type: 'json', cacheTtl: 60 });
   } catch (error) {
-    logError('reports.refresh.failed', error, {
-      reason,
-      cacheBackend: cacheBackend(env),
-      durationMs: Date.now() - started
+    logError('reports.store.read_failed', error);
+  }
+  const isNewer = stored?.entries && Date.parse(stored.dataThrough) >= Date.parse(bundledReports.dataThrough);
+  return isNewer ? { payload: stored, origin: 'KV' } : { payload: bundledReports, origin: 'BUNDLED' };
+}
+
+async function fetchReports(env, current) {
+  const onProgress = message => logInfo('reports.fetch.progress', { message });
+  // Reddit rejects logged-out requests, so only try it with a session cookie.
+  if (env.REDDIT_COOKIE) {
+    try {
+      const data = await loadRedditData({
+        fetcher: fetch,
+        delayMs: 1000,
+        userAgent: env.REDDIT_USER_AGENT,
+        cookie: env.REDDIT_COOKIE,
+        onProgress
+      });
+      // Reddit can cut a thread short; never trade history for a partial read.
+      if (data.entries.length < current.entries.length) {
+        throw new Error(`Reddit returned only ${data.entries.length} reports`);
+      }
+      const now = new Date().toISOString();
+      return { ...data, source: THREAD_URL, dataThrough: now, generatedAt: now };
+    } catch (error) {
+      logError('reports.reddit.failed', error);
+    }
+  }
+  return updateFromArchive(current, { fetcher: fetch, onProgress });
+}
+
+async function refreshReports(env) {
+  const started = Date.now();
+  const { payload: current } = await currentReports(env);
+  try {
+    const payload = await fetchReports(env, current);
+    // No expiry: if every source goes down, the last good data stays up.
+    await env.REPORTS_CACHE.put(CACHE_KEY, JSON.stringify(payload));
+    logInfo('reports.refresh.success', {
+      durationMs: Date.now() - started,
+      entries: payload.entries.length,
+      dataThrough: payload.dataThrough
     });
+  } catch (error) {
+    logError('reports.refresh.failed', error, { durationMs: Date.now() - started });
     throw error;
   }
 }
 
-async function handleReports(request, env, ctx) {
-  const cached = await readCachedRecord(request, env);
-  if (cached?.payload) {
-    const fresh = isFresh(cached);
-    logInfo('reports.cache.' + (fresh ? 'hit' : 'stale'), {
-      cacheBackend: cacheBackend(env),
-      ageSeconds: cacheAgeSeconds(cached),
-      entries: Array.isArray(cached.payload.entries) ? cached.payload.entries.length : null
-    });
-
-    if (!fresh) {
-      ctx.waitUntil(refreshReports(env, request, 'stale-cache'));
-    }
-    return jsonResponse(cached.payload, {
-      headers: { 'X-Reports-Cache': fresh ? 'HIT' : 'STALE' }
-    });
-  }
-
-  logInfo('reports.cache.miss', {
-    cacheBackend: cacheBackend(env)
-  });
-  try {
-    const record = await refreshReports(env, request, 'cache-miss');
-    return jsonResponse(record.payload, {
-      headers: { 'X-Reports-Cache': 'MISS' }
-    });
-  } catch (error) {
-    logWarn('reports.fallback.served', {
-      reason: 'refresh-failed',
-      entries: Array.isArray(fallbackReports.entries) ? fallbackReports.entries.length : null,
-      error: error instanceof Error ? error.message : String(error)
-    });
-    return jsonResponse(fallbackPayload(), {
-      headers: { 'X-Reports-Cache': 'FALLBACK' }
-    });
-  }
-}
-
-async function handleScheduled(env) {
-  if (!env.REPORTS_CACHE) {
-    logWarn('reports.scheduled.skip', {
-      reason: 'REPORTS_CACHE is not bound'
-    });
-    return;
-  }
-
-  await refreshReports(env, undefined, 'scheduled');
+async function handleReports(env) {
+  const { payload, origin } = await currentReports(env);
+  return jsonResponse(payload, { headers: { 'X-Reports-Source': origin } });
 }
 
 export default {
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(handleScheduled(env));
+    ctx.waitUntil(refreshReports(env));
   },
 
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === 'OPTIONS') {
@@ -213,14 +113,14 @@ export default {
 
     if (url.pathname === '/' || url.pathname === '/api/reports') {
       try {
-        return await handleReports(request, env, ctx);
+        return await handleReports(env);
       } catch (error) {
         logError('reports.request.failed', error, {
           method: request.method,
           path: url.pathname
         });
         return jsonResponse({
-          error: 'Failed to load Reddit data',
+          error: 'Failed to load reports',
           message: error instanceof Error ? error.message : String(error)
         }, { status: 502 });
       }

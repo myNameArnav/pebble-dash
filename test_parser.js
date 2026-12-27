@@ -1,6 +1,9 @@
 import { normalizeEntry, isLikelyReport } from './parser.js';
 import { parseRedditThread } from './reddit.js';
 
+// Fixed so the results do not change as time passes.
+const OBSERVED_AT = new Date('2026-06-20T00:00:00Z');
+
 const testCases = [
   {
   "body": "Model: Pebble Time 2\nOrdered: 3/18/2025\nBatch: 1\nDestination: Germany\nColor: Black/Grey\nConfirmation Email: 4/24/2026\nShipped: 5/12/2026\nArrived: 5/22/2026",
@@ -198,7 +201,7 @@ let failed = 0;
 
 for (const testCase of testCases) {
   console.log('Input:', JSON.stringify(testCase.body));
-  const result = normalizeEntry(testCase);
+  const result = normalizeEntry(testCase, { observedAt: OBSERVED_AT });
   const report = {
     device: result.device,
     color: result.color,
